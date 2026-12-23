@@ -82,9 +82,10 @@ router.get("/:id", requireAuth, async (req, res) => {
 
 // Yeni Sipariş Oluşturma
 // Sipariş, token sahibi adına açılır; yalnızca admin başka bir userId verebilir.
+// Toplam, veritabanındaki ürün fiyatlarından hesaplanır; istemcinin gönderdiği tutar yok sayılır.
 //@ts-ignore
 router.post("/", requireAuth, async (req, res) => {
-    const { userId, items, deliveryAddress, paymentType, price } = req.body;
+    const { userId, items, deliveryAddress, paymentType } = req.body;
     const user = currentUser(res)!;
     const ownerId = isAdmin(user) && userId != null ? Number(userId) : user.id;
 
@@ -95,20 +96,27 @@ router.post("/", requireAuth, async (req, res) => {
     try {
         // Stok düşme ve sipariş kaydı birlikte tamamlanır ya da birlikte geri alınır.
         const newOrder = await prisma.$transaction(async (tx) => {
+            let total = 0;
+
             for (const { productId, quantity } of items) {
+                const product = await tx.product.findUnique({
+                    where: { id: productId },
+                    select: { price: true },
+                });
+                if (!product) {
+                    throw new OrderError(`Product with ID ${productId} not found.`);
+                }
+
                 const { count } = await tx.product.updateMany({
                     where: { id: productId, stock: { gte: quantity } },
                     data: { stock: { decrement: quantity } },
                 });
 
                 if (count === 0) {
-                    const exists = await tx.product.count({ where: { id: productId } });
-                    throw new OrderError(
-                        exists
-                            ? `Insufficient stock for product ID: ${productId}`
-                            : `Product with ID ${productId} not found.`
-                    );
+                    throw new OrderError(`Insufficient stock for product ID: ${productId}`);
                 }
+
+                total += product.price * quantity;
             }
 
             return tx.order.create({
@@ -120,7 +128,7 @@ router.post("/", requireAuth, async (req, res) => {
                     items: {
                         create: items.map(({ productId, quantity }: Item) => ({ productId, quantity })),
                     },
-                    price,
+                    price: Math.round(total * 100) / 100,
                 },
                 include: {
                     items: {

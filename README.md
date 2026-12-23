@@ -96,7 +96,7 @@ veya geçersizse 401, yetki yetersizse 403 döner.
 | `DELETE` | `/categories/:id` | Admin | Ürünleri “Diğer” kategorisine taşıyarak kategoriyi siler |
 | `GET` | `/orders` | Giriş | Admin için tüm, diğerleri için kendi siparişlerini listeler |
 | `GET` | `/orders/:id` | Sahibi, admin | Sipariş detayını getirir |
-| `POST` | `/orders` | Giriş | Sipariş oluşturur |
+| `POST` | `/orders` | Giriş | Sipariş oluşturur; toplamı ürün fiyatlarından hesaplar |
 | `PUT` | `/orders/:id` | Admin; sahibi yalnızca iptal | Sipariş durumunu günceller |
 
 Herkese açık kayıtlar her zaman `user` rolüyle açılır. İlk admini `npx prisma studio` ile
@@ -105,7 +105,6 @@ kullanıcının `role` alanını `admin` yaparak tanımlayın.
 ## Mevcut sınırlamalar
 
 - Canlı frontend ile veri sözleşmesi eşitlenmemiştir.
-- Sipariş toplamı sunucu tarafından yeniden hesaplanmamaktadır.
 - CORS ve port ayarları mevcut sürümde yerel geliştirme adreslerine sabittir.
 - Giriş denemeleri için hız sınırı yoktur.
 - OpenAPI/Swagger dokümantasyonu bulunmamaktadır.

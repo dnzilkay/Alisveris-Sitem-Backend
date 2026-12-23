@@ -49,7 +49,7 @@ async function createUser(name: string, role?: string) {
 
 const stock = async () => (await prisma.product.findUnique({ where: { id: productId } })).stock;
 const order = (token: string | undefined, extra: object = {}) =>
-    call('POST', '/orders', token, { items: [{ productId, quantity: 2 }], price: 20, deliveryAddress: 'Test', ...extra });
+    call('POST', '/orders', token, { items: [{ productId, quantity: 2 }], deliveryAddress: 'Test', ...extra });
 
 before(async () => {
     server = app.listen(0, '127.0.0.1');
@@ -163,7 +163,8 @@ test('başarısız sipariş stoğu değiştirmez', async () => {
         [{ items: [{ productId, quantity: 3 }, { productId, quantity: 3 }] }, 400],
         [{ items: [{ productId, quantity: -5 }] }, 400],
         [{ items: [] }, 400],
-        [{ price: undefined }, 500],
+        // Stok düştükten sonra kayıt aşamasında oluşan hata
+        [{ deliveryAddress: 123 }, 500],
     ];
     for (const [extra, status] of cases) {
         assert.equal((await order(ali.token, extra)).status, status, JSON.stringify(extra));
@@ -171,6 +172,18 @@ test('başarısız sipariş stoğu değiştirmez', async () => {
     }
     assert.equal((await order(ali.token)).status, 201);
     assert.equal(await stock(), 3);
+});
+
+test('toplam ürün fiyatlarından hesaplanır, istemcinin tutarı yok sayılır', async () => {
+    const second = await prisma.product.create({ data: { name: 'Kuruşlu ürün', price: 19.99, stock: 5 } });
+    const items = [{ productId, quantity: 2 }, { productId: second.id, quantity: 3 }];
+    const created = await order(ali.token, { items, price: 1, total: 1 });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.price, 79.97);
+
+    // Ürün fiyatı sonradan değişse de siparişin toplamı sabit kalır.
+    await call('PUT', `/products/${productId}`, admin.token, { price: 500 });
+    assert.equal((await call('GET', `/orders/${created.body.id}`, ali.token)).body.price, 79.97);
 });
 
 test('eşzamanlı siparişler stoğu eksiye düşürmez', async () => {
