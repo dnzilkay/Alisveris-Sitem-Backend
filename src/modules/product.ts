@@ -1,9 +1,9 @@
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
 import cors from 'cors';
+import { requireAdmin } from '../middleware/auth';
+import prisma from '../prisma';
 
 const router = Router();
-const prisma = new PrismaClient();
 
 router.use(cors({
     origin: 'http://localhost:5173', // Frontend URL
@@ -58,7 +58,7 @@ router.get('/:id', async (req, res) => {
 
 // Yeni Ürün Ekleme veya Stok Güncelleme
 //@ts-ignore
-router.post('/', async (req, res) => {
+router.post('/', requireAdmin, async (req, res) => {
     const { name, price, stock, categoryId, images, isActive } = req.body;
 
     if (!name || typeof name !== 'string' || price == null || stock == null) {
@@ -110,7 +110,7 @@ router.post('/', async (req, res) => {
 
 // Ürün Güncelleme
 //@ts-ignore
-router.put('/:id', async (req, res) => {
+router.put('/:id', requireAdmin, async (req, res) => {
     const { id } = req.params;
     const { name, price, stock, categoryId, images, isActive } = req.body;
 
@@ -156,7 +156,7 @@ router.put('/:id', async (req, res) => {
 
 // Ürün Silme (Pasif Hale Getirme)
 //@ts-ignore
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireAdmin, async (req, res) => {
     const { id } = req.params;
 
     try {

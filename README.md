@@ -48,6 +48,14 @@ git clone https://github.com/dnzilkay/Alisveris-Sitem-Backend.git
 cd Alisveris-Sitem-Backend
 npm install
 npx prisma generate
+cp .env.example .env
+```
+
+`.env` içindeki `JWT_SECRET` için en az 32 karakterlik rastgele bir değer üretin.
+Değer eksik veya kısaysa sunucu başlamaz:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 ```
 
 Migrationları yerel SQLite veritabanına uygulamak için:
@@ -66,34 +74,41 @@ API mevcut sürümde `http://localhost:3000` adresinde çalışır.
 
 ## Endpoint özeti
 
-| Metot | Endpoint | Açıklama |
-| --- | --- | --- |
-| `POST` | `/users/register` | Demo kullanıcı kaydı |
-| `POST` | `/users/login` | JWT üreten giriş akışı |
-| `GET` | `/users` | Kullanıcıları listeler |
-| `GET` | `/products` | Ürünleri ve görsellerini listeler |
-| `GET` | `/products/:id` | Ürün detayını getirir |
-| `POST` | `/products` | Ürün oluşturur |
-| `PUT` | `/products/:id` | Ürünü günceller |
-| `DELETE` | `/products/:id` | Ürünü pasif duruma alır |
-| `GET` | `/categories` | Kategorileri listeler |
-| `GET` | `/categories/:id` | Kategori ve ürünlerini getirir |
-| `POST` | `/categories` | Kategori oluşturur |
-| `PUT` | `/categories/:id` | Kategoriyi günceller |
-| `DELETE` | `/categories/:id` | Ürünleri “Diğer” kategorisine taşıyarak kategoriyi siler |
-| `GET` | `/orders` | Siparişleri listeler |
-| `GET` | `/orders/:id` | Sipariş detayını getirir |
-| `POST` | `/orders` | Sipariş oluşturur |
-| `PUT` | `/orders/:id` | Sipariş durumunu günceller |
+Korumalı endpoint'ler `Authorization: Bearer <token>` başlığı ister. Token yoksa
+veya geçersizse 401, yetki yetersizse 403 döner.
+
+| Metot | Endpoint | Erişim | Açıklama |
+| --- | --- | --- | --- |
+| `POST` | `/users/register` | Herkes | Demo kullanıcı kaydı |
+| `POST` | `/users/login` | Herkes | JWT üreten giriş akışı |
+| `GET` | `/users` | Admin | Kullanıcıları listeler |
+| `PUT` | `/users/:id` | Kendisi, admin | Kullanıcıyı günceller; rolü yalnızca admin değiştirir |
+| `DELETE` | `/users/:id` | Kendisi, admin | Kullanıcıyı ve siparişlerini siler |
+| `GET` | `/products` | Herkes | Ürünleri ve görsellerini listeler |
+| `GET` | `/products/:id` | Herkes | Ürün detayını getirir |
+| `POST` | `/products` | Admin | Ürün oluşturur |
+| `PUT` | `/products/:id` | Admin | Ürünü günceller |
+| `DELETE` | `/products/:id` | Admin | Ürünü pasif duruma alır |
+| `GET` | `/categories` | Herkes | Kategorileri listeler |
+| `GET` | `/categories/:id` | Herkes | Kategori ve ürünlerini getirir |
+| `POST` | `/categories` | Admin | Kategori oluşturur |
+| `PUT` | `/categories/:id` | Admin | Kategoriyi günceller |
+| `DELETE` | `/categories/:id` | Admin | Ürünleri “Diğer” kategorisine taşıyarak kategoriyi siler |
+| `GET` | `/orders` | Giriş | Admin için tüm, diğerleri için kendi siparişlerini listeler |
+| `GET` | `/orders/:id` | Sahibi, admin | Sipariş detayını getirir |
+| `POST` | `/orders` | Giriş | Sipariş oluşturur |
+| `PUT` | `/orders/:id` | Admin; sahibi yalnızca iptal | Sipariş durumunu günceller |
+
+Herkese açık kayıtlar her zaman `user` rolüyle açılır. İlk admini `npx prisma studio` ile
+kullanıcının `role` alanını `admin` yaparak tanımlayın.
 
 ## Mevcut sınırlamalar
 
 - Canlı frontend ile veri sözleşmesi eşitlenmemiştir.
-- JWT doğrulama ve rol bazlı yetkilendirme middleware'i tamamlanmamıştır.
 - Sipariş toplamı sunucu tarafından yeniden hesaplanmamaktadır.
-- Stok ve sipariş işlemleri henüz tek bir transaction içinde yürütülmemektedir.
 - CORS ve port ayarları mevcut sürümde yerel geliştirme adreslerine sabittir.
-- Otomatik API testleri ve OpenAPI/Swagger dokümantasyonu bulunmamaktadır.
+- Giriş denemeleri için hız sınırı yoktur.
+- OpenAPI/Swagger dokümantasyonu bulunmamaktadır.
 
 Bu maddeler, backend'in üretim ortamına alınmasından önce tamamlanması gereken
 geliştirme alanlarıdır.
@@ -101,6 +116,7 @@ geliştirme alanlarıdır.
 ## Doğrulama
 
 ```bash
+npm test
 npx tsc --noEmit
 npx prisma validate
 npx prisma migrate status
