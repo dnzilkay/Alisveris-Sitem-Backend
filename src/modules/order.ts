@@ -1,9 +1,9 @@
 import { Router } from "express";
-import { PrismaClient } from "@prisma/client";
 import cors from "cors";
+import { currentUser, isAdmin, requireAuth } from "../middleware/auth";
+import prisma from "../prisma";
 
 const router = Router();
-const prisma = new PrismaClient();
 
 router.use(
     cors({
@@ -17,10 +17,21 @@ type Item = {
     quantity: number;
 };
 
+const CANCELLED = "İptal Edildi";
+const CLOSED_STATUSES = ["Teslim Edildi", CANCELLED];
 
-// Tüm Siparişleri Listeleme
-router.get("/", async (req, res) => {
-    const { userId } = req.query;
+// İstemcinin düzeltebileceği sipariş hataları (400 döner)
+class OrderError extends Error {}
+
+const isValidItem = (item: any): item is Item =>
+    Number.isInteger(item?.productId) && Number.isInteger(item?.quantity) && item.quantity > 0;
+
+
+// Siparişleri Listeleme
+// Admin tüm siparişleri, diğer kullanıcılar yalnızca kendi siparişlerini görür.
+router.get("/", requireAuth, async (req, res) => {
+    const user = currentUser(res)!;
+    const userId = isAdmin(user) ? req.query.userId : user.id;
 
     try {
         const orders = await prisma.order.findMany({
@@ -42,8 +53,9 @@ router.get("/", async (req, res) => {
 
 // Sipariş Detayı Getirme
 //@ts-ignore
-router.get("/:id", async (req, res) => {
+router.get("/:id", requireAuth, async (req, res) => {
     const { id } = req.params;
+    const user = currentUser(res)!;
 
     try {
         const order = await prisma.order.findUnique({
@@ -56,7 +68,8 @@ router.get("/:id", async (req, res) => {
             },
         });
 
-        if (!order) {
+        // Başkasının siparişinin var olduğunu belli etmemek için 403 yerine 404
+        if (!order || (order.userId !== user.id && !isAdmin(user))) {
             return res.status(404).json({ error: "Order not found" });
         }
 
@@ -68,75 +81,84 @@ router.get("/:id", async (req, res) => {
 });
 
 // Yeni Sipariş Oluşturma
+// Sipariş, token sahibi adına açılır; yalnızca admin başka bir userId verebilir.
 //@ts-ignore
-router.post("/", async (req, res) => {
+router.post("/", requireAuth, async (req, res) => {
     const { userId, items, deliveryAddress, paymentType, price } = req.body;
+    const user = currentUser(res)!;
+    const ownerId = isAdmin(user) && userId != null ? Number(userId) : user.id;
+
+    if (!Array.isArray(items) || items.length === 0 || !items.every(isValidItem)) {
+        return res.status(400).json({ error: "Invalid order items" });
+    }
 
     try {
-        const parsedUserId = Number(userId);
-        const preparedItems = await Promise.all(
-            items.map(async (item: Item) => {
-                const product = await prisma.product.findUnique({
-                    where: { id: item.productId },
+        // Stok düşme ve sipariş kaydı birlikte tamamlanır ya da birlikte geri alınır.
+        const newOrder = await prisma.$transaction(async (tx) => {
+            for (const { productId, quantity } of items) {
+                const { count } = await tx.product.updateMany({
+                    where: { id: productId, stock: { gte: quantity } },
+                    data: { stock: { decrement: quantity } },
                 });
 
-                if (!product) {
-                    throw new Error(`Product with ID ${item.productId} not found.`);
+                if (count === 0) {
+                    const exists = await tx.product.count({ where: { id: productId } });
+                    throw new OrderError(
+                        exists
+                            ? `Insufficient stock for product ID: ${productId}`
+                            : `Product with ID ${productId} not found.`
+                    );
                 }
+            }
 
-                if (product.stock < item.quantity) {
-                    throw new Error(`Insufficient stock for product ID: ${item.productId}`);
-                }
-
-                await prisma.product.update({
-                    where: { id: item.productId },
-                    data: { stock: { decrement: item.quantity } },
-                });
-
-                return {
-                    productId: item.productId,
-                    quantity: item.quantity,
-                };
-            })
-        );
-
-        const newOrder = await prisma.order.create({
-            data: {
-                userId: parsedUserId,
-                deliveryAddress,
-                paymentType,
-                status: "Ödeme Bekleniyor",
-                items: {
-                    create: preparedItems,
+            return tx.order.create({
+                data: {
+                    userId: ownerId,
+                    deliveryAddress,
+                    paymentType,
+                    status: "Ödeme Bekleniyor",
+                    items: {
+                        create: items.map(({ productId, quantity }: Item) => ({ productId, quantity })),
+                    },
+                    price,
                 },
-                price: price,
-            },
-            include: {
-                items: {
-                    include: { Product: true },
+                include: {
+                    items: {
+                        include: { Product: true },
+                    },
                 },
-            },
+            });
         });
 
         res.status(201).json(newOrder);
     } catch (error) {
+        if (error instanceof OrderError) {
+            return res.status(400).json({ error: error.message });
+        }
         console.error("Sipariş Oluşturulurken Hata:", error);
-        res.status(500).json({ error: error || "Internal server error" });
+        res.status(500).json({ error: "Internal server error" });
     }
 });
 
 
 // Sipariş Durumunu Güncelleme
+// Admin her duruma geçirebilir; sipariş sahibi yalnızca açık siparişini iptal edebilir.
 //@ts-ignore
-router.put("/:id", async (req, res) => {
+router.put("/:id", requireAuth, async (req, res) => {
     const { id } = req.params;
     const { status } = req.body;
+    const user = currentUser(res)!;
 
     try {
         const order = await prisma.order.findUnique({ where: { id: Number(id) } });
 
-        if (!order) {
+        if (!order || (order.userId !== user.id && !isAdmin(user))) {
             return res.status(404).json({ error: "Order not found" });
+        }
+
+        const canCancel = status === CANCELLED && !CLOSED_STATUSES.includes(order.status);
+        if (!isAdmin(user) && !canCancel) {
+            return res.status(403).json({ error: "Access denied" });
         }
 
         const updatedOrder = await prisma.order.update({

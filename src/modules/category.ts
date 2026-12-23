@@ -1,9 +1,9 @@
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
 import cors from 'cors';
+import { requireAdmin } from '../middleware/auth';
+import prisma from '../prisma';
 
 const router = Router();
-const prisma = new PrismaClient();
 
 router.use(
     cors({
@@ -54,7 +54,7 @@ router.get('/:id', async (req, res) => {
 
 // Yeni Kategori Ekleme
 //@ts-ignore
-router.post('/', async (req, res) => {
+router.post('/', requireAdmin, async (req, res) => {
     const { name,description,isActive, } = req.body;
 
     if (!name || typeof name !== 'string') {
@@ -81,7 +81,7 @@ router.post('/', async (req, res) => {
 
 // Kategori Güncelleme
 //@ts-ignore
-router.put('/:id', async (req, res) => {
+router.put('/:id', requireAdmin, async (req, res) => {
     const { id } = req.params;
     const { name, description, isActive } = req.body;
 
@@ -107,7 +107,7 @@ router.put('/:id', async (req, res) => {
 
 // Kategori Silme
 //@ts-ignore
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireAdmin, async (req, res) => {
     const { id } = req.params;
 
     try {

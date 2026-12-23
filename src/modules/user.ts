@@ -1,14 +1,14 @@
-import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { Request, Response, Router } from 'express';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { body, validationResult } from 'express-validator';
 import cors from 'cors'; // CORS eklendi
+import { JWT_SECRET } from '../config';
+import { currentUser, isAdmin, optionalAuth, requireAdmin, requireSelfOrAdmin } from '../middleware/auth';
+import prisma from '../prisma';
 
 
 const router = Router();
-const prisma = new PrismaClient();
-const SECRET_KEY = 'your-secret-key';
 
 router.use(cors({
     origin: 'http://localhost:5173', // Frontend URL
@@ -19,8 +19,10 @@ router.use(cors({
 // Kullanıcı Kayıt
 // Bu endpoint yeni bir kullanıcı oluşturur. Kullanıcı adı, e-posta ve şifre alır.
 // Şifre hashlenerek güvenli bir şekilde kaydedilir.
+// Rol yalnızca admin token'ı ile gelen isteklerde dikkate alınır.
 router.post(
     '/register',
+    optionalAuth,
     [
         body('username').notEmpty().withMessage('Username is required'),
         body('email').isEmail().withMessage('Valid email is required'),
@@ -47,7 +49,7 @@ router.post(
                     username,
                     email,
                     password: hashedPassword,
-                    role: role || 'user', // Role gönderilmediyse 'user' olarak atanır
+                    role: (isAdmin(currentUser(res)) && role) || 'user',
                 },
             });
 
@@ -78,7 +80,7 @@ router.post(
         const { email, password } = req.body;
 
         try {
-            const user = await prisma.user.findUnique({ where: { email } });
+            const user = await prisma.user.findUnique({ where: { email }, omit: { password: false } });
             if (!user) {
                 return res.status(404).json({ error: 'User not found' });
             }
@@ -88,7 +90,7 @@ router.post(
                 return res.status(401).json({ error: 'Invalid password' });
             }
 
-            const token = jwt.sign({ id: user.id, role: user.role }, SECRET_KEY, { expiresIn: '1h' });
+            const token = jwt.sign({ id: user.id, role: user.role }, JWT_SECRET, { expiresIn: '1h' });
 
             res.json({
                 token,
@@ -103,8 +105,8 @@ router.post(
 
 // Tüm Kullanıcıları Listeleme
 // Bu endpoint sistemdeki tüm kullanıcıları listeler.
-// Sadece sistemde test ve genel kontrol amaçlı kullanılabilir.
-router.get('/', async (req, res) => {
+// Yalnızca adminler erişebilir.
+router.get('/', requireAdmin, async (req: Request, res: Response) => {
     try {
         const users = await prisma.user.findMany();
         res.json(users);
@@ -115,14 +117,15 @@ router.get('/', async (req, res) => {
 
 // Kullanıcı Güncelleme
 // Bu endpoint bir kullanıcının bilgilerini günceller (kullanıcı adı ve e-posta).
-router.put('/:id', async (req, res) => {
+// Kullanıcı yalnızca kendini güncelleyebilir; rolü yalnızca admin değiştirebilir.
+router.put('/:id', requireSelfOrAdmin, async (req: Request, res: Response) => {
     const { id } = req.params;
     const { username, email ,role } = req.body;
 
     try {
         const updatedUser = await prisma.user.update({
             where: { id: Number(id) },
-            data: { username, email , role },
+            data: { username, email, role: isAdmin(currentUser(res)) ? role : undefined },
         });
         res.json(updatedUser);
     } catch (error) {
@@ -135,7 +138,7 @@ router.put('/:id', async (req, res) => {
 // Kullanıcıya ait tüm siparişler ve ilişkili veriler silinir.
 // Siparişlerdeki ürünlerin stokları geri eklenir.
 //@ts-ignore
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireSelfOrAdmin, async (req, res) => {
     const { id } = req.params;
 
     try {
