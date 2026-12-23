@@ -40,7 +40,7 @@ model Order {
   userId          Int
   User            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   items           OrderItem[]
-  price           Int // Toplam fiyat
+  price           Float // Sunucuda hesaplanan toplam fiyat
   status          String      @default("Ödeme Bekleniyor")
   paymentType     String      @default("Kart")
   deliveryAddress String?
